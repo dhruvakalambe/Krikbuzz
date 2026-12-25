@@ -1,0 +1,223 @@
+import {
+  ExtraType,
+  DismissalType,
+  Prisma,
+} from "@prisma/client";
+import { prisma } from "../lib/prisma";
+
+type RecordBallInput = {
+  matchId: string;
+  inningsNumber: number;
+  batsman?: string;
+  bowler?: string;
+  runs?: number;
+  extras?: number;
+  extraType?: ExtraType;
+  isWicket?: boolean;
+  dismissalType?: DismissalType;
+  wicketPlayer?: string;
+  commentary: string;
+};
+
+export async function recordBall(input: RecordBallInput) {
+  const {
+    matchId,
+    inningsNumber,
+    batsman,
+    bowler,
+    runs = 0,
+    extras = 0,
+    extraType = ExtraType.NONE,
+    isWicket = false,
+    dismissalType,
+    wicketPlayer,
+    commentary,
+  } = input;
+
+  // Basic validation
+  if (!matchId || !commentary?.trim()) {
+    throw new Error("Match ID and commentary are required.");
+  }
+
+  if (!Number.isInteger(inningsNumber) || inningsNumber < 1 || inningsNumber > 4) {
+    throw new Error("Innings number must be between 1 and 4.");
+  }
+
+  if (!Number.isInteger(runs) || runs < 0 || runs > 6) {
+    throw new Error("Runs must be a whole number between 0 and 6.");
+  }
+
+  if (!Number.isInteger(extras) || extras < 0) {
+    throw new Error("Extras must be a non-negative whole number.");
+  }
+
+  if (
+    (extraType === ExtraType.WIDE || extraType === ExtraType.NO_BALL) &&
+    extras < 1
+  ) {
+    throw new Error("A wide or no-ball must include at least one extra run.");
+  }
+
+  if (isWicket && !dismissalType) {
+    throw new Error("Please provide a dismissal type for a wicket.");
+  }
+
+  if (!isWicket && dismissalType) {
+    throw new Error("Dismissal type cannot be provided without a wicket.");
+  }
+
+  if (isWicket && !wicketPlayer?.trim()) {
+    throw new Error("Please provide the dismissed player's name.");
+  }
+
+if (
+  isWicket &&
+  extraType === ExtraType.WIDE &&
+  !(
+    dismissalType === DismissalType.RUN_OUT ||
+    dismissalType === DismissalType.STUMPED ||
+    dismissalType === DismissalType.HIT_WICKET
+  )
+) {
+  throw new Error("This dismissal is not supported on a wide.");
+}
+
+if (
+  isWicket &&
+  extraType === ExtraType.NO_BALL &&
+  !(
+    dismissalType === DismissalType.RUN_OUT ||
+    dismissalType === DismissalType.OBSTRUCTING_THE_FIELD ||
+    dismissalType === DismissalType.HIT_THE_BALL_TWICE
+  )
+) {
+  throw new Error("This dismissal is not supported on a no-ball.");
+}
+
+  // Wides and no-balls do not count as legal deliveries.
+  const isLegalDelivery =
+    extraType !== ExtraType.WIDE &&
+    extraType !== ExtraType.NO_BALL;
+
+  return prisma.$transaction(
+    async (tx) => {
+      const match = await tx.match.findUnique({
+        where: { id: matchId },
+      });
+
+      if (!match) {
+        throw new Error("Match not found.");
+      }
+
+      if (match.status !== "LIVE") {
+        throw new Error("Only live matches can receive score updates.");
+      }
+
+      const innings = await tx.innings.findUnique({
+        where: {
+          matchId_inningsNumber: {
+            matchId,
+            inningsNumber,
+          },
+        },
+      });
+
+      if (!innings) {
+        throw new Error("Innings not found. Create the innings first.");
+      }
+
+      // Determine the current over from legal deliveries.
+      const overNumber = Math.floor(innings.legalBalls / 6);
+
+      // Illegal deliveries still occupy a delivery position.
+      const deliveriesInOver = await tx.ball.count({
+        where: {
+          inningsId: innings.id,
+          overNumber,
+        },
+      });
+
+      const ballNumber = deliveriesInOver + 1;
+
+      const totalRuns = runs + extras;
+
+      // Save the delivery.
+      const ball = await tx.ball.create({
+        data: {
+          matchId,
+          inningsId: innings.id,
+          inningsNumber,
+          overNumber,
+          ballNumber,
+          batsman,
+          bowler,
+          runs,
+          extras,
+          extraType,
+          isLegalDelivery,
+          isWicket,
+          dismissalType: isWicket ? dismissalType : null,
+          wicketPlayer: isWicket ? wicketPlayer : null,
+          commentary: commentary.trim(),
+        },
+      });
+
+      // Update the innings totals atomically.
+      const updatedInnings = await tx.innings.update({
+        where: { id: innings.id },
+        data: {
+          totalRuns: { increment: totalRuns },
+          wickets: { increment: isWicket ? 1 : 0 },
+          legalBalls: { increment: isLegalDelivery ? 1 : 0 },
+          totalExtras: { increment: extras },
+        },
+      });
+
+      // Keep the summary fields on Match in sync.
+      const overs = `${Math.floor(updatedInnings.legalBalls / 6)}.${updatedInnings.legalBalls % 6}`;
+
+      const scoreUpdate =
+        innings.battingTeam === match.teamA
+          ? {
+              teamAScore: updatedInnings.totalRuns,
+              teamAWickets: updatedInnings.wickets,
+              teamAOvers: overs,
+            }
+          : innings.battingTeam === match.teamB
+            ? {
+                teamBScore: updatedInnings.totalRuns,
+                teamBWickets: updatedInnings.wickets,
+                teamBOvers: overs,
+              }
+            : null;
+
+      if (!scoreUpdate) {
+        throw new Error("The innings batting team does not match either match team.");
+      }
+
+      await tx.match.update({
+        where: { id: matchId },
+        data: {
+          ...scoreUpdate,
+          currentInnings: inningsNumber,
+          currentOver: Math.floor(updatedInnings.legalBalls / 6),
+          currentBall: updatedInnings.legalBalls % 6,
+        },
+      });
+
+      return {
+        ball,
+        score: {
+          runs: updatedInnings.totalRuns,
+          wickets: updatedInnings.wickets,
+          overs,
+          extras: updatedInnings.totalExtras,
+          legalBalls: updatedInnings.legalBalls,
+        },
+      };
+    },
+    {
+      isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+    }
+  );
+}
