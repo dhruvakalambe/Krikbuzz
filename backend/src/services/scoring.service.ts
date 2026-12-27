@@ -173,6 +173,64 @@ if (
         },
       });
 
+
+      // Score predictions when six legal deliveries complete an over.
+      if (
+        isLegalDelivery &&
+        updatedInnings.legalBalls > 0 &&
+        updatedInnings.legalBalls % 6 === 0
+      ) {
+        const completedOver = Math.floor(
+          (updatedInnings.legalBalls - 1) / 6
+        );
+
+        const overBalls = await tx.ball.findMany({
+          where: {
+            inningsId: innings.id,
+            overNumber: completedOver,
+          },
+          select: {
+            runs: true,
+            extras: true,
+          },
+        });
+
+        const overRuns = overBalls.reduce(
+          (total, ball) => total + ball.runs + ball.extras,
+          0
+        );
+
+        const actualBucket =
+          overRuns <= 5 ? "0-5" : overRuns <= 10 ? "6-10" : "11+";
+
+        const predictions = await tx.prediction.findMany({
+          where: {
+            matchId,
+            innings: inningsNumber,
+            over: completedOver,
+          },
+        });
+
+        for (const prediction of predictions) {
+          const buckets = ["0-5", "6-10", "11+"];
+          const predictedIndex = buckets.indexOf(prediction.bucket);
+          const actualIndex = buckets.indexOf(actualBucket);
+
+          const points =
+            predictedIndex === actualIndex
+              ? 10
+              : Math.abs(predictedIndex - actualIndex) === 1
+                ? 3
+                : 0;
+
+          await tx.prediction.update({
+            where: { id: prediction.id },
+            data: { points: { increment: points } },
+          });
+        }
+      }
+
+
       // Keep the summary fields on Match in sync.
       const overs = `${Math.floor(updatedInnings.legalBalls / 6)}.${updatedInnings.legalBalls % 6}`;
 

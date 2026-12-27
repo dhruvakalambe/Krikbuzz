@@ -3,6 +3,7 @@ import { Server } from "socket.io";
 import { ExtraType, DismissalType } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { recordBall } from "../services/scoring.service";
+import { authenticate, AuthRequest } from "../middleware/auth.middleware";
 
 export default function createMatchRoutes(io: Server) {
   const router = Router();
@@ -65,6 +66,46 @@ export default function createMatchRoutes(io: Server) {
       return res.status(500).json({ message: "Could not fetch matches." });
     }
   });
+
+
+  // GET BALLS AFTER A SEQUENCE NUMBER (RECONNECT SUPPORT)
+  router.get("/:matchId/balls", async (req: Request, res: Response) => {
+    try {
+      const matchId = String(req.params.matchId);
+      const since = Number(req.query.since ?? 0);
+
+      if (!Number.isSafeInteger(since) || since < 0) {
+        return res.status(400).json({
+          message: "The since parameter must be a non-negative integer.",
+        });
+      }
+
+      const match = await prisma.match.findUnique({
+        where: { id: matchId },
+        select: { id: true },
+      });
+
+      if (!match) {
+        return res.status(404).json({ message: "Match not found." });
+      }
+
+      const balls = await prisma.ball.findMany({
+        where: {
+          matchId,
+          seq: { gt: since },
+        },
+        orderBy: { seq: "asc" },
+      });
+
+      return res.json({ balls });
+    } catch (error) {
+      console.error("Get ball history error:", error);
+      return res.status(500).json({
+        message: "Could not fetch ball history.",
+      });
+    }
+  });
+
 
   // GET ONE MATCH WITH ITS INNINGS AND BALLS
   router.get("/:matchId", async (req: Request, res: Response) => {
@@ -244,6 +285,352 @@ export default function createMatchRoutes(io: Server) {
       }
     }
   );
+
+
+  // SUBMIT A PREDICTION
+  router.post(
+    "/:matchId/predictions",
+    authenticate,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const matchId = String(req.params.matchId);
+        const userId = req.user!.id;
+        const { innings, over, bucket } = req.body;
+
+        const validBuckets = ["0-5", "6-10", "11+"];
+
+        if (
+          !Number.isInteger(innings) ||
+          innings < 1 ||
+          innings > 4 ||
+          !Number.isInteger(over) ||
+          over < 0 ||
+          !validBuckets.includes(bucket)
+        ) {
+          return res.status(400).json({
+            message: "Provide valid innings, over and prediction bucket.",
+          });
+        }
+
+        const match = await prisma.match.findUnique({
+          where: { id: matchId },
+        });
+
+        if (!match) {
+          return res.status(404).json({ message: "Match not found." });
+        }
+
+        const inningsRecord = await prisma.innings.findUnique({
+          where: {
+            matchId_inningsNumber: { matchId, inningsNumber: innings },
+          },
+        });
+
+        if (!inningsRecord) {
+          return res.status(404).json({ message: "Innings not found." });
+        }
+
+        const ballsInOver = await prisma.ball.count({
+          where: {
+            matchId,
+            inningsNumber: innings,
+            overNumber: over,
+          },
+        });
+
+        if (ballsInOver > 0) {
+          return res.status(409).json({
+            message: "Predictions are locked because this over has started.",
+          });
+        }
+
+        if (match.status !== "LIVE") {
+          return res.status(409).json({
+            message: "Predictions are only available for live matches.",
+          });
+        }
+
+        const prediction = await prisma.prediction.create({
+          data: {
+            userId,
+            matchId,
+            innings,
+            over,
+            bucket,
+          },
+        });
+
+        return res.status(201).json({
+          message: "Prediction submitted successfully.",
+          prediction,
+        });
+      } catch (error: any) {
+        if (error.code === "P2002") {
+          return res.status(409).json({
+            message: "You have already predicted this over.",
+          });
+        }
+
+        console.error("Prediction error:", error);
+        return res.status(500).json({
+          message: "Could not submit prediction.",
+        });
+      }
+    }
+  );
+
+  // GET MATCH LEADERBOARD
+  router.get("/:matchId/leaderboard", async (req, res) => {
+    try {
+      const matchId = String(req.params.matchId);
+
+      const predictions = await prisma.prediction.findMany({
+        where: { matchId },
+        select: {
+          userId: true,
+          points: true,
+          user: {
+            select: {
+              name: true,
+            },
+          },
+        },
+      });
+
+      const totals = new Map<
+        string,
+        { userId: string; name: string; points: number }
+      >();
+
+      for (const prediction of predictions) {
+        const current = totals.get(prediction.userId);
+
+        if (current) {
+          current.points += prediction.points;
+        } else {
+          totals.set(prediction.userId, {
+            userId: prediction.userId,
+            name: prediction.user.name,
+            points: prediction.points,
+          });
+        }
+      }
+
+      const leaderboard = Array.from(totals.values())
+        .sort((a, b) => b.points - a.points)
+        .map((entry, index) => ({
+          rank: index + 1,
+          ...entry,
+        }));
+
+      return res.json({ leaderboard });
+    } catch (error) {
+      console.error("Leaderboard error:", error);
+      return res.status(500).json({
+        message: "Could not fetch leaderboard.",
+      });
+    }
+  });
+
+
+  // CHAT RATE LIMIT: maximum 5 messages per user per 10 seconds.
+  const chatRateLimits = new Map<string, number[]>();
+
+  // SEND CHAT MESSAGE
+  router.post(
+    "/:matchId/chat",
+    authenticate,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const matchId = String(req.params.matchId);
+        const userId = req.user!.id;
+        const text = req.body.text;
+
+        if (typeof text !== "string" || !text.trim() || text.length > 500) {
+          return res.status(400).json({
+            message: "Message must contain 1–500 characters.",
+          });
+        }
+
+        const match = await prisma.match.findUnique({
+          where: { id: matchId },
+        });
+
+        if (!match) {
+          return res.status(404).json({ message: "Match not found." });
+        }
+
+        const key = `${matchId}:${userId}`;
+        const now = Date.now();
+        const recent = (chatRateLimits.get(key) || []).filter(
+          (time) => now - time < 10000
+        );
+
+        if (recent.length >= 5) {
+          return res.status(429).json({
+            message: "Chat limit reached. Try again in a few seconds.",
+          });
+        }
+
+        // Basic rule-based moderation (not AI moderation).
+        const blockedTerms = [
+          "kill yourself",
+          "racial slur",
+          "threaten to kill",
+        ];
+
+        const normalizedText = text.toLowerCase();
+
+        if (blockedTerms.some((term) => normalizedText.includes(term))) {
+          return res.status(422).json({
+            message: "Your message was blocked by chat moderation.",
+          });
+        }
+
+        recent.push(now);
+        chatRateLimits.set(key, recent);
+
+        const message = await prisma.chatMessage.create({
+          data: {
+            matchId,
+            userId,
+            message: text.trim(),
+          },
+          include: {
+            user: {
+              select: { id: true, name: true },
+            },
+          },
+        });
+
+        io.to(matchId).emit("chat:message", message);
+
+        return res.status(201).json({
+          message: "Chat message sent.",
+          data: message,
+        });
+      } catch (error) {
+        console.error("Chat error:", error);
+        return res.status(500).json({
+          message: "Could not send chat message.",
+        });
+      }
+    }
+  );
+
+  // GET CHAT HISTORY
+  router.get("/:matchId/chat", async (req, res) => {
+    try {
+      const matchId = String(req.params.matchId);
+
+      const messages = await prisma.chatMessage.findMany({
+        where: { matchId },
+        orderBy: { createdAt: "desc" },
+        take: 50,
+        include: {
+          user: {
+            select: { id: true, name: true },
+          },
+        },
+      });
+
+      return res.json({ messages: messages.reverse() });
+    } catch (error) {
+      console.error("Chat history error:", error);
+      return res.status(500).json({
+        message: "Could not fetch chat history.",
+      });
+    }
+  });
+
+
+  // ASK THE MATCH — answers using stored match data only.
+  router.post("/:matchId/ask", async (req, res) => {
+    try {
+      const matchId = String(req.params.matchId);
+      const question = req.body.question;
+
+      if (
+        typeof question !== "string" ||
+        !question.trim() ||
+        question.length > 300
+      ) {
+        return res.status(400).json({
+          message: "Enter a question of up to 300 characters.",
+        });
+      }
+
+      const match = await prisma.match.findUnique({
+        where: { id: matchId },
+        include: {
+          innings: {
+            orderBy: { inningsNumber: "asc" },
+            include: {
+              balls: {
+                orderBy: { seq: "desc" },
+                take: 30,
+              },
+            },
+          },
+        },
+      });
+
+      if (!match) {
+        return res.status(404).json({ message: "Match not found." });
+      }
+
+      const q = question.toLowerCase();
+      const innings = match.innings;
+
+      if (
+        q.includes("score") ||
+        q.includes("runs") ||
+        q.includes("wicket") ||
+        q.includes("overs")
+      ) {
+        const summaries = innings.map((inn) => {
+          const overs = `${Math.floor(inn.legalBalls / 6)}.${inn.legalBalls % 6}`;
+
+          return `${inn.battingTeam}: ${inn.totalRuns}/${inn.wickets} in ${overs} overs`;
+        });
+
+        return res.json({
+          answer: summaries.join(". ") || "No innings data is available yet.",
+        });
+      }
+
+      if (q.includes("last ball") || q.includes("latest ball")) {
+        const latest = innings
+          .flatMap((inn) => inn.balls)
+          .sort((a, b) => b.seq - a.seq)[0];
+
+        if (!latest) {
+          return res.json({ answer: "No deliveries have been recorded yet." });
+        }
+
+        return res.json({
+          answer: `The latest recorded delivery was ${latest.runs} runs with ${latest.extras} extras. Recorded commentary: ${latest.commentary}`,
+        });
+      }
+
+      if (q.includes("team") || q.includes("playing")) {
+        return res.json({
+          answer: `Today's match is ${match.teamA} versus ${match.teamB}.`,
+        });
+      }
+
+      return res.json({
+        answer:
+          "I can't verify that answer from the match data currently available. Try asking about the score, overs, wickets, teams or latest delivery.",
+      });
+    } catch (error) {
+      console.error("Ask match error:", error);
+      return res.status(500).json({
+        message: "Could not answer your question.",
+      });
+    }
+  });
+
 
   return router;
 }

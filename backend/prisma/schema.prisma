@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -62,7 +63,6 @@ model Match {
   startTime DateTime
   status    MatchStatus @default(UPCOMING)
 
-  // Overall team score summaries
   teamAScore   Int    @default(0)
   teamAWickets Int    @default(0)
   teamAOvers   String @default("0.0")
@@ -108,6 +108,9 @@ model Ball {
   matchId String
   match   Match  @relation(fields: [matchId], references: [id], onDelete: Cascade)
 
+  // Automatically increasing sequence for replay and ordering.
+  seq Int @unique @default(autoincrement())
+
   inningsId     String
   inningsRecord Innings @relation(fields: [inningsId], references: [id], onDelete: Cascade)
   inningsNumber Int
@@ -132,32 +135,44 @@ model Ball {
   createdAt  DateTime @default(now())
 
   @@unique([matchId, inningsNumber, overNumber, ballNumber])
-  @@index([matchId, createdAt])
+  @@index([matchId, seq])
   @@index([inningsId])
 }
 
 model Prediction {
-  id              String   @id @default(uuid())
-  userId          String
-  matchId         String
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  match           Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
-  predictedWinner String
-  predictedRuns   Int?
-  points          Int      @default(0)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id      String @id @default(uuid())
+  userId  String
+  matchId String
 
-  @@unique([userId, matchId])
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  // Prediction for a particular innings and over.
+  innings Int    @default(1)
+  over    Int    @default(0)
+  bucket  String @default("0-5")
+
+  // Retained as optional fields for compatibility with old data.
+  predictedWinner String?
+  predictedRuns   Int?
+
+  points    Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, matchId, innings, over])
+  @@index([matchId, innings, over])
   @@index([matchId, points])
 }
 
 model ChatMessage {
-  id        String   @id @default(uuid())
-  userId    String
-  matchId   String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  id      String @id @default(uuid())
+  userId  String
+  matchId String
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
   message   String
   createdAt DateTime @default(now())
 
