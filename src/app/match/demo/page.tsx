@@ -196,23 +196,11 @@ export default function MatchCentre() {
   const currentInnings =
     match?.innings?.[match.innings.length - 1];
 
-      const nextPredictionOver = (() => {
-    const inningsBalls = currentInnings?.balls ?? [];
+const nextPredictionOver = (() => {
+  const legalBalls = currentInnings?.legalBalls ?? 0;
 
-    if (inningsBalls.length === 0) return 0;
-
-    const latestOver = Math.max(
-      ...inningsBalls.map((ball: any) => ball.overNumber)
-    );
-
-    const legalBalls = currentInnings?.legalBalls ?? 0;
-
-    if (legalBalls > 0 && legalBalls % 6 === 0) {
-      return legalBalls / 6;
-    }
-
-    return latestOver + 1;
-  })();
+  return Math.ceil(legalBalls / 6);
+})();
 
   const legalBalls = currentInnings?.legalBalls ?? 0;
   const currentOver = Math.floor(legalBalls / 6);
