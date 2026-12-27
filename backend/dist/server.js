@@ -63,6 +63,8 @@ function sendBall(socket, state, ball) {
 }
 // Publish newly committed balls to connected clients
 live_events_1.liveFeed.on("ball", (ball) => {
+    console.log("BROADCASTING BALL:", ball.seq, "MATCH:", ball.matchId);
+    io.to(ball.matchId).emit("score:update", { ball });
     wss.clients.forEach((socket) => {
         const state = clientStates.get(socket);
         if (!state || state.matchId !== ball.matchId)

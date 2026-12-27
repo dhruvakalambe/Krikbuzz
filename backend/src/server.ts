@@ -81,6 +81,13 @@ function sendBall(socket: WebSocket, state: ClientState, ball: any) {
 
 // Publish newly committed balls to connected clients
 liveFeed.on("ball", (ball) => {
+  console.log(
+  "BROADCASTING BALL:",
+  ball.seq,
+  "MATCH:",
+  ball.matchId
+);
+  io.to(ball.matchId).emit("score:update", { ball });
   wss.clients.forEach((socket) => {
     const state = clientStates.get(socket);
 

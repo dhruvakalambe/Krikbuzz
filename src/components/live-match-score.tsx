@@ -2,7 +2,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { io, Socket } from "socket.io-client";
 
 type Innings = {
   id: string;
@@ -23,10 +22,6 @@ type Match = {
   innings: Innings[];
 };
 
-type MatchResponse = {
-  match: Match;
-};
-
 type LiveMatchScoreProps = {
   matchId: string;
 };
@@ -37,12 +32,19 @@ export default function LiveMatchScore({
   const [match, setMatch] = useState<Match | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [connected, setConnected] = useState(false);
 
   useEffect(() => {
     const API_URL =
       process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
 
+    const WS_URL = API_URL.replace(/^http/, "ws");
+
     let active = true;
+    let socket: WebSocket | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout>;
+    let lastSeq = 0;
+    let reconnectDelay = 1000;
 
     const fetchMatch = async () => {
       try {
@@ -51,10 +53,10 @@ export default function LiveMatchScore({
         );
 
         if (!response.ok) {
-          throw new Error("Unable to fetch match details.");
+          throw new Error("Unable to fetch match.");
         }
 
-        const data: MatchResponse = await response.json();
+        const data = await response.json();
 
         if (active) {
           setMatch(data.match);
@@ -65,28 +67,68 @@ export default function LiveMatchScore({
           setError("Could not load live match details.");
         }
       } finally {
-        if (active) {
-          setLoading(false);
-        }
+        if (active) setLoading(false);
       }
     };
 
-    const socket: Socket = io(API_URL);
+    const connectWebSocket = () => {
+      if (!active) return;
 
-    socket.on("connect", () => {
-      socket.emit("join-match", matchId);
-    });
+      socket = new WebSocket(
+        `${WS_URL}/ws?matchId=${encodeURIComponent(
+          matchId
+        )}&since=${lastSeq}`
+      );
 
-    socket.on("score:update", () => {
-      fetchMatch();
-    });
+      socket.onopen = () => {
+        if (!active) return;
+        console.log("Krikbuzz WebSocket connected");
+        setConnected(true);
+        reconnectDelay = 1000;
+      };
+
+      socket.onmessage = (event) => {
+        if (!active) return;
+
+        try {
+          const data = JSON.parse(event.data);
+
+          if (data.type === "ball" && data.seq > lastSeq) {
+            lastSeq = data.seq;
+            console.log("New live ball:", data.seq);
+            fetchMatch();
+          }
+        } catch (err) {
+          console.error("Invalid WebSocket message:", err);
+        }
+      };
+
+      socket.onclose = () => {
+        if (!active) return;
+
+        setConnected(false);
+        console.log("WebSocket disconnected. Reconnecting...");
+
+        reconnectTimer = setTimeout(() => {
+          connectWebSocket();
+        }, reconnectDelay);
+
+        reconnectDelay = Math.min(reconnectDelay * 2, 10000);
+      };
+
+      socket.onerror = (err) => {
+        console.error("Krikbuzz WebSocket error:", err);
+        socket?.close();
+      };
+    };
 
     fetchMatch();
+    connectWebSocket();
 
     return () => {
       active = false;
-      socket.emit("leave-match", matchId);
-      socket.disconnect();
+      clearTimeout(reconnectTimer);
+      socket?.close();
     };
   }, [matchId]);
 
@@ -110,7 +152,7 @@ export default function LiveMatchScore({
         </h2>
 
         <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-sm text-emerald-400">
-          {match.status}
+          {connected ? "LIVE" : "RECONNECTING"}
         </span>
       </div>
 
@@ -124,8 +166,7 @@ export default function LiveMatchScore({
             className="mb-3 rounded-xl bg-slate-800 p-4"
           >
             <p className="text-sm text-gray-400">
-              {innings.battingTeam} — Innings{" "}
-              {innings.inningsNumber}
+              {innings.battingTeam} — Innings {innings.inningsNumber}
             </p>
 
             <p className="mt-1 text-3xl font-bold text-white">
@@ -133,8 +174,7 @@ export default function LiveMatchScore({
             </p>
 
             <p className="mt-1 text-sm text-gray-400">
-              Overs: {overs}.{balls} | Extras:{" "}
-              {innings.totalExtras}
+              Overs: {overs}.{balls} | Extras: {innings.totalExtras}
             </p>
           </div>
         );

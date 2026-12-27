@@ -506,5 +506,57 @@ function createMatchRoutes(io) {
             });
         }
     });
+    // ADMIN-ONLY MATCH SIMULATION
+    router.post("/:matchId/simulate", auth_middleware_1.authenticate, auth_middleware_1.requireAdmin, async (req, res) => {
+        try {
+            const matchId = String(req.params.matchId);
+            const match = await prisma_1.prisma.match.findUnique({
+                where: { id: matchId },
+            });
+            if (!match) {
+                return res.status(404).json({ message: "Match not found." });
+            }
+            if (match.status !== "LIVE") {
+                return res.status(409).json({
+                    message: "Only live matches can be simulated.",
+                });
+            }
+            const inningsNumber = Number(req.body.innings ?? 1);
+            const runs = Number(req.body.runs ?? 1);
+            if (!Number.isInteger(inningsNumber) ||
+                inningsNumber < 1 ||
+                inningsNumber > 4 ||
+                !Number.isInteger(runs) ||
+                runs < 0 ||
+                runs > 6) {
+                return res.status(400).json({
+                    message: "Invalid innings or runs value.",
+                });
+            }
+            const result = await (0, scoring_service_1.recordBall)({
+                matchId,
+                inningsNumber,
+                batsman: "Demo Batter",
+                bowler: "Demo Bowler",
+                runs,
+                extras: 0,
+                extraType: client_1.ExtraType.NONE,
+                isWicket: false,
+                commentary: `${runs} run${runs === 1 ? "" : "s"} scored in the simulated delivery.`,
+            });
+            io.to(matchId).emit("score:update", result.score);
+            return res.status(201).json({
+                message: "Simulation delivery recorded.",
+                ball: result.ball,
+                score: result.score,
+            });
+        }
+        catch (error) {
+            console.error("Simulation error:", error);
+            return res.status(500).json({
+                message: "Could not simulate delivery.",
+            });
+        }
+    });
     return router;
 }

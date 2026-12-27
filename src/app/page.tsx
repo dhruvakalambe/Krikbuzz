@@ -127,9 +127,15 @@ export default function Home() {
             <div className="absolute -inset-5 rounded-full bg-emerald-500/10 blur-3xl" />
 
             <div className="relative">
-              <LiveMatchScore
-                matchId="13771e65-0954-43d9-bd52-47fb199b335e"
-              />
+            <div>
+              <LiveMatchScore matchId="demo" />
+              <a
+                href="/match/demo"
+                className="mt-4 block rounded-xl bg-emerald-500 px-5 py-3 text-center font-bold text-black"
+              >
+                Open Full Match Centre →
+              </a>
+            </div>
             </div>
           </div>
         </div>
