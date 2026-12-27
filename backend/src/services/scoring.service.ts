@@ -4,6 +4,7 @@ import {
   Prisma,
 } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { generateBallCommentary } from "./gemini.service";
 
 type RecordBallInput = {
   matchId: string;
@@ -99,7 +100,7 @@ if (
     extraType !== ExtraType.WIDE &&
     extraType !== ExtraType.NO_BALL;
 
-  return prisma.$transaction(
+  const result = await prisma.$transaction(
     async (tx) => {
       const match = await tx.match.findUnique({
         where: { id: matchId },
@@ -278,4 +279,46 @@ if (
       isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
     }
   );
+    // Generate AI commentary in the background.
+  // This never delays the score update response.
+
+  // Generate AI commentary only for important deliveries.
+  const isImportantDelivery =
+    result.ball.isWicket ||
+    result.ball.runs === 4 ||
+    result.ball.runs === 6;
+
+  if (isImportantDelivery) {
+    void generateBallCommentary({
+      innings: inningsNumber,
+      over: result.ball.overNumber,
+      ball: result.ball.ballNumber,
+      batsman: result.ball.batsman,
+      bowler: result.ball.bowler,
+      runs: result.ball.runs,
+      extras: result.ball.extras,
+      extraType: result.ball.extraType,
+      isWicket: result.ball.isWicket,
+      dismissalType: result.ball.dismissalType,
+      wicketPlayer: result.ball.wicketPlayer,
+    })
+      .then(async (aiCommentary) => {
+        if (!aiCommentary) return;
+
+        await prisma.ball.update({
+          where: { id: result.ball.id },
+          data: { commentary: aiCommentary },
+        });
+
+        console.log(
+          `AI commentary generated for ball ${result.ball.seq}`
+        );
+      })
+      .catch((error) => {
+        console.error("Background commentary failed:", error);
+      });
+  }
+
+  return result;
+
 }

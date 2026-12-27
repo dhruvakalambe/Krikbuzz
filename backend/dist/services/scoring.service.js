@@ -3,6 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.recordBall = recordBall;
 const client_1 = require("@prisma/client");
 const prisma_1 = require("../lib/prisma");
+const gemini_service_1 = require("./gemini.service");
 async function recordBall(input) {
     const { matchId, inningsNumber, batsman, bowler, runs = 0, extras = 0, extraType = client_1.ExtraType.NONE, isWicket = false, dismissalType, wicketPlayer, commentary, } = input;
     // Basic validation
@@ -48,7 +49,7 @@ async function recordBall(input) {
     // Wides and no-balls do not count as legal deliveries.
     const isLegalDelivery = extraType !== client_1.ExtraType.WIDE &&
         extraType !== client_1.ExtraType.NO_BALL;
-    return prisma_1.prisma.$transaction(async (tx) => {
+    const result = await prisma_1.prisma.$transaction(async (tx) => {
         const match = await tx.match.findUnique({
             where: { id: matchId },
         });
@@ -189,4 +190,38 @@ async function recordBall(input) {
     }, {
         isolationLevel: client_1.Prisma.TransactionIsolationLevel.Serializable,
     });
+    // Generate AI commentary in the background.
+    // This never delays the score update response.
+    // Generate AI commentary only for important deliveries.
+    const isImportantDelivery = result.ball.isWicket ||
+        result.ball.runs === 4 ||
+        result.ball.runs === 6;
+    if (isImportantDelivery) {
+        void (0, gemini_service_1.generateBallCommentary)({
+            innings: inningsNumber,
+            over: result.ball.overNumber,
+            ball: result.ball.ballNumber,
+            batsman: result.ball.batsman,
+            bowler: result.ball.bowler,
+            runs: result.ball.runs,
+            extras: result.ball.extras,
+            extraType: result.ball.extraType,
+            isWicket: result.ball.isWicket,
+            dismissalType: result.ball.dismissalType,
+            wicketPlayer: result.ball.wicketPlayer,
+        })
+            .then(async (aiCommentary) => {
+            if (!aiCommentary)
+                return;
+            await prisma_1.prisma.ball.update({
+                where: { id: result.ball.id },
+                data: { commentary: aiCommentary },
+            });
+            console.log(`AI commentary generated for ball ${result.ball.seq}`);
+        })
+            .catch((error) => {
+            console.error("Background commentary failed:", error);
+        });
+    }
+    return result;
 }

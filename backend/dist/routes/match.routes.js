@@ -5,6 +5,7 @@ const express_1 = require("express");
 const client_1 = require("@prisma/client");
 const prisma_1 = require("../lib/prisma");
 const scoring_service_1 = require("../services/scoring.service");
+const gemini_service_1 = require("../services/gemini.service");
 const auth_middleware_1 = require("../middleware/auth.middleware");
 function createMatchRoutes(io) {
     const router = (0, express_1.Router)();
@@ -387,6 +388,13 @@ function createMatchRoutes(io) {
                 "hate you",
                 "go die",
             ];
+            // AI chat moderation using Gemini
+            const aiModeration = await (0, gemini_service_1.moderateChatMessage)(text.trim());
+            if (aiModeration === false) {
+                return res.status(422).json({
+                    message: "Your message was blocked by AI chat moderation.",
+                });
+            }
             const normalizedText = text.toLowerCase();
             if (blockedTerms.some((term) => normalizedText.includes(term))) {
                 return res.status(422).json({
@@ -444,6 +452,7 @@ function createMatchRoutes(io) {
         }
     });
     // ASK THE MATCH — answers using stored match data only.
+    // ASK THE MATCH — Gemini answers using stored match data only.
     router.post("/:matchId/ask", async (req, res) => {
         try {
             const matchId = String(req.params.matchId);
@@ -470,40 +479,46 @@ function createMatchRoutes(io) {
                 },
             });
             if (!match) {
-                return res.status(404).json({ message: "Match not found." });
-            }
-            const q = question.toLowerCase();
-            const innings = match.innings;
-            if (q.includes("score") ||
-                q.includes("runs") ||
-                q.includes("wicket") ||
-                q.includes("overs")) {
-                const summaries = innings.map((inn) => {
-                    const overs = `${Math.floor(inn.legalBalls / 6)}.${inn.legalBalls % 6}`;
-                    return `${inn.battingTeam}: ${inn.totalRuns}/${inn.wickets} in ${overs} overs`;
-                });
-                return res.json({
-                    answer: summaries.join(". ") || "No innings data is available yet.",
+                return res.status(404).json({
+                    message: "Match not found.",
                 });
             }
-            if (q.includes("last ball") || q.includes("latest ball")) {
-                const latest = innings
-                    .flatMap((inn) => inn.balls)
-                    .sort((a, b) => b.seq - a.seq)[0];
-                if (!latest) {
-                    return res.json({ answer: "No deliveries have been recorded yet." });
-                }
-                return res.json({
-                    answer: `The latest recorded delivery was ${latest.runs} runs with ${latest.extras} extras. Recorded commentary: ${latest.commentary}`,
-                });
-            }
-            if (q.includes("team") || q.includes("playing")) {
-                return res.json({
-                    answer: `Today's match is ${match.teamA} versus ${match.teamB}.`,
-                });
-            }
+            const matchData = {
+                match: {
+                    teamA: match.teamA,
+                    teamB: match.teamB,
+                    status: match.status,
+                    teamAScore: match.teamAScore,
+                    teamAWickets: match.teamAWickets,
+                    teamAOvers: match.teamAOvers,
+                    teamBScore: match.teamBScore,
+                    teamBWickets: match.teamBWickets,
+                    teamBOvers: match.teamBOvers,
+                },
+                innings: match.innings.map((inn) => ({
+                    inningsNumber: inn.inningsNumber,
+                    battingTeam: inn.battingTeam,
+                    totalRuns: inn.totalRuns,
+                    wickets: inn.wickets,
+                    legalBalls: inn.legalBalls,
+                    overs: `${Math.floor(inn.legalBalls / 6)}.${inn.legalBalls % 6}`,
+                    recentDeliveries: inn.balls.map((ball) => ({
+                        sequence: ball.seq,
+                        over: ball.overNumber,
+                        ball: ball.ballNumber,
+                        batsman: ball.batsman,
+                        bowler: ball.bowler,
+                        runs: ball.runs,
+                        extras: ball.extras,
+                        wicket: ball.isWicket,
+                        commentary: ball.commentary,
+                    })),
+                })),
+            };
+            const answer = await (0, gemini_service_1.generateMatchAnswer)(question.trim(), matchData);
             return res.json({
-                answer: "I can't verify that answer from the match data currently available. Try asking about the score, overs, wickets, teams or latest delivery.",
+                answer: answer ||
+                    "I can't verify that from the match data currently available.",
             });
         }
         catch (error) {
