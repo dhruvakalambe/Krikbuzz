@@ -1,36 +1,127 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Krikbuzz Live
 
-## Getting Started
+Krikbuzz Live is a real-time cricket platform where fans can follow live matches, make over-based predictions, interact through live chat, and use AI-powered match features.
 
-First, run the development server:
+## Live Application
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+https://krikbuzz-frontend-sebl.onrender.com
+
+## Tech Stack
+
+- Frontend: Next.js, React, TypeScript, Tailwind CSS
+- Backend: Node.js, Express.js, TypeScript
+- Database: PostgreSQL (Neon)
+- ORM: Prisma
+- Real-time communication: WebSocket and Socket.IO
+- AI: Google Gemini API
+- Deployment: Render
+
+## Features
+
+- Live cricket scoreboard with automatic score updates.
+- Ball-by-ball match data stored in PostgreSQL.
+- User registration and login with JWT authentication.
+- Fan and admin roles with server-side authorization.
+- Over-based predictions with automatic scoring.
+- Live prediction leaderboard.
+- Match chat with rate limiting and message moderation.
+- AI-powered ball commentary for important deliveries.
+- Ask Match feature that answers using stored match information.
+- Admin-only match simulation.
+
+## Project Structure
+
+```text
+krikbuzz-live/
+├── backend/
+│   ├── prisma/
+│   └── src/
+│       ├── controllers/
+│       ├── middleware/
+│       ├── routes/
+│       ├── services/
+│       └── server.ts
+├── src/
+│   ├── app/
+│   └── components/
+├── public/
+├── README.md
+└── ARCHITECTURE.md
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Running Locally
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Frontend
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm install
+npm run dev
+```
 
-## Learn More
+### Backend
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+cd backend
+npm install
+npx prisma generate
+npm run dev
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Environment Variables
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Create the required environment files before running the application.
 
-## Deploy on Vercel
+Frontend `.env.local`:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```env
+NEXT_PUBLIC_API_URL=http://localhost:5000
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Backend `backend/.env`:
+
+```env
+DATABASE_URL=your_postgresql_connection_string
+JWT_SECRET=your_jwt_secret
+PORT=5000
+CLIENT_URL=http://localhost:3000
+GEMINI_API_KEY=your_gemini_api_key
+```
+
+Never commit real credentials or API keys.
+
+## Testing
+
+The following checks were performed during development:
+
+- Backend health endpoint.
+- Match listing and match data retrieval.
+- Ball recording and scoreboard updates.
+- Database connectivity with Neon PostgreSQL.
+- Frontend and backend deployment on Render.
+- Authentication and prediction workflows.
+- Live match interface and automatic score updates.
+
+## AI Usage
+
+Google Gemini API is integrated for:
+
+- Generating commentary for important deliveries.
+- Moderating chat messages.
+- Answering match-related questions using stored match data.
+
+AI responses are handled asynchronously where appropriate. Fallback handling is implemented for API failures and quota limitations.
+
+## Deployment
+
+- Frontend: Render
+- Backend: Render
+- Database: Neon PostgreSQL
+
+## Future Improvements
+
+- Redis-based scaling for real-time events.
+- Improved AI commentary coverage.
+- Push notifications for important match events.
+- Expanded match analytics.
+
+Built as a full-stack development project.
