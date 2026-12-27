@@ -180,11 +180,16 @@ export default function MatchCentre() {
     };
 
     connect();
+    // Fallback: keep the scoreboard fresh if a WebSocket update is missed.
+    const matchRefreshTimer = setInterval(() => {
+    refreshMatch();
+    }, 2000);
 
     return () => {
-      stopped = true;
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      socket?.close();
+    stopped = true;
+    clearInterval(matchRefreshTimer);
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    socket?.close();
     };
   }, [refreshMatch, refreshLeaderboard, refreshChat]);
 
