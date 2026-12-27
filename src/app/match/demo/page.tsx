@@ -196,6 +196,24 @@ export default function MatchCentre() {
   const currentInnings =
     match?.innings?.[match.innings.length - 1];
 
+      const nextPredictionOver = (() => {
+    const inningsBalls = currentInnings?.balls ?? [];
+
+    if (inningsBalls.length === 0) return 0;
+
+    const latestOver = Math.max(
+      ...inningsBalls.map((ball: any) => ball.overNumber)
+    );
+
+    const legalBalls = currentInnings?.legalBalls ?? 0;
+
+    if (legalBalls > 0 && legalBalls % 6 === 0) {
+      return legalBalls / 6;
+    }
+
+    return latestOver + 1;
+  })();
+
   const legalBalls = currentInnings?.legalBalls ?? 0;
   const currentOver = Math.floor(legalBalls / 6);
   const currentBall = legalBalls % 6;
@@ -221,7 +239,11 @@ export default function MatchCentre() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ innings, over, bucket }),
+        body: JSON.stringify({
+        innings,
+        over: nextPredictionOver,
+        bucket,
+        }),
       });
 
       const data = await response.json();
@@ -432,7 +454,7 @@ export default function MatchCentre() {
                   </div>
 
                   <p className="mt-3 text-xs text-slate-400">
-                    Innings {innings} · Over {over + 1}
+                    Innings {innings} · Over {nextPredictionOver + 1}
                   </p>
 
                   <button
