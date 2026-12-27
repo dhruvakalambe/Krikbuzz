@@ -477,11 +477,18 @@ export default function createMatchRoutes(io: Server) {
         }
 
         // Basic rule-based moderation (not AI moderation).
-        const blockedTerms = [
-          "kill yourself",
-          "racial slur",
-          "threaten to kill",
-        ];
+      const blockedTerms = [
+        "kill yourself",
+        "racial slur",
+        "threaten to kill",
+        "idiot",
+        "stupid",
+        "moron",
+        "dumbass",
+        "shut up",
+        "hate you",
+        "go die",
+      ];
 
         const normalizedText = text.toLowerCase();
 
