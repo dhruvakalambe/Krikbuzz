@@ -17,6 +17,8 @@ const MODEL = "gemini-3.8-flash";
 
 let ai: GeminiClient | null = null;
 
+let geminiQuotaBlockedUntil = 0;
+
 async function getAI(): Promise<GeminiClient | null> {
   if (ai) return ai;
   if (!apiKey) return null;
@@ -28,6 +30,11 @@ async function getAI(): Promise<GeminiClient | null> {
 }
 
 async function askGemini(prompt: string): Promise<string | null> {
+  if (Date.now() < geminiQuotaBlockedUntil) {
+    console.warn("Gemini quota cooldown active. Skipping request.");
+    return null;
+  }
+
   try {
     const client = await getAI();
 
@@ -47,7 +54,22 @@ async function askGemini(prompt: string): Promise<string | null> {
 
     return response.text?.trim() || null;
   } catch (error) {
-    console.error("Gemini request failed:", error);
+    const message =
+      error instanceof Error ? error.message : String(error);
+
+    if (
+      message.includes("429") ||
+      message.includes("RESOURCE_EXHAUSTED")
+    ) {
+      geminiQuotaBlockedUntil = Date.now() + 60 * 60 * 1000;
+
+      console.warn(
+        "Gemini quota exceeded. Requests paused for 1 hour."
+      );
+    } else {
+      console.error("Gemini request failed:", error);
+    }
+
     return null;
   }
 }
